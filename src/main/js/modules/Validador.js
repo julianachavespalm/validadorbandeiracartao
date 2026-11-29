@@ -1,43 +1,34 @@
 /**
  * Módulo: Validador
- * Responsabilidade: APENAS validar números de cartão
- *
- * Funções:
- * - Verificar comprimento válido
- * - Identificar bandeira
- * - Validar número completo
+ * Responsabilidade: Validar números de cartão e identificar bandeiras.
  */
 
-import { CartaoBandeiras } from './cartaoBandeiras.js';
+import { CartaoBandeiras, isElo } from './cartaoBandeiras.js';
+import LuhnService from './LuhnService.js';
 
 class Validador {
     static MIN_DIGITOS = 13;
     static MAX_DIGITOS = 19;
 
-    /**
-     * Verifica se o comprimento do número é válido
-     * @param {string} numero - Número do cartão (apenas dígitos)
-     * @returns {boolean} True se o comprimento é válido
-     */
     static isComprimentoValido(numero) {
         return numero.length >= this.MIN_DIGITOS && numero.length <= this.MAX_DIGITOS;
     }
 
-    /**
-     * Identifica a bandeira do cartão
-     * @param {string} numero - Número do cartão (apenas dígitos)
-     * @returns {string|null} Nome da bandeira ou null se não identificada
-     */
     static identificarBandeira(numero) {
-        for (const [bandeira, config] of Object.entries(CartaoBandeiras)) {
-            try {
-                const regexOk = !!(config.regex && config.regex.test(numero));
-                const lengthOk = Array.isArray(config.lengths) && config.lengths.includes(numero.length);
+        if (!numero) return null;
+        const limpo = String(numero).replace(/\D/g, '');
 
-                if (regexOk) {
+        // 1. Elo tem prioridade por sobreposição
+        if (isElo(limpo)) {
+            return "Elo";
+        }
+
+        for (const [bandeira, config] of Object.entries(CartaoBandeiras)) {
+            if (bandeira === "Elo") continue;
+            try {
+                if (config.regex && config.regex.test(limpo)) {
                     return bandeira;
                 }
-
             } catch (err) {
                 console.warn(`Erro ao testar bandeira ${bandeira}:`, err);
             }
@@ -45,38 +36,41 @@ class Validador {
         return null;
     }
 
-    /**
-     * Valida um número de cartão completo
-     * @param {string} numeroCartao - Número do cartão (apenas dígitos)
-     * @returns {object} Objeto com resultado da validação
-     */
     static validar(numeroCartao) {
-        if (!this.isComprimentoValido(numeroCartao)) {
+        const limpo = String(numeroCartao).replace(/\D/g, '');
+        if (!this.isComprimentoValido(limpo)) {
             return {
                 valido: false,
-                mensagem: 'O número deve ter entre 13 e 19 dígitos'
+                mensagem: 'O número deve ter entre 13 e 19 dígitos',
+                luhnValido: false
             };
         }
 
-        const bandeira = this.identificarBandeira(numeroCartao);
+        const bandeira = this.identificarBandeira(limpo);
+        const luhn = LuhnService.calcular(limpo);
+
         if (bandeira) {
             return {
                 valido: true,
                 mensagem: bandeira,
-                bandeira: bandeira
+                bandeira: bandeira,
+                luhnValido: luhn.valido,
+                luhnDetalhes: luhn
             };
         }
 
         return {
             valido: false,
-            mensagem: 'Número inválido'
+            mensagem: 'Bandeira desconhecida',
+            bandeira: 'Bandeira desconhecida',
+            luhnValido: luhn.valido,
+            luhnDetalhes: luhn
         };
     }
 }
 
 export default Validador;
 
-// Expor helper para debugging no browser (apenas para desenvolvimento)
 if (typeof window !== 'undefined') {
     window._identificarBandeira = function (valor) {
         try {

@@ -1,16 +1,19 @@
-
 <!DOCTYPE html>
 <html lang="pt-br">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Validador de Bandeira de Cartão</title>
+    <title>Validador de Bandeira de Cartão & Tokenizer</title>
     <link rel="shortcut icon" href="assets/img/favicon.ico" type="image/x-icon">
     <link rel="stylesheet" href="src/main/css/main.css">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=delete" />
 </head>
 <body class="page">
 <main class="validador">
+    <div id="seloDualMode" class="selo-dualmode selo-dualmode--estatico" aria-live="polite">
+        <div class="selo-dualmode__status">[○] Modo: Demonstração no Navegador (Motor Local JS)</div>
+        <div class="selo-dualmode__detalhe">Para conectar ao Backend Especialista Java 21, execute no terminal: <code>docker compose up -d</code></div>
+    </div>
     <h1 class="validador__titulo">VALIDADOR DE BANDEIRA DE CARTÃO</h1>
     <div class="validador__tarja">
         <form class="validador__formulario">
@@ -40,9 +43,14 @@
         </div>
     </div>
     <p id="resultado"></p>
+
+    <section id="painelTelemetria" class="telemetria" aria-label="Telemetria e Detalhes de Engenharia">
+        <div id="telemetriaLuhn" class="telemetria__bloco"></div>
+        <div id="telemetriaToken" class="telemetria__bloco"></div>
+    </section>
 </main>
 <footer class="social-media">
-    <p>© 2025 Juliana Chaves Palm</p>
+    <p>© 2026 Juliana Chaves Palm</p>
     <ul class="social-media__links" >
         <li class="social-media__item">
             <a href="https://www.linkedin.com/in/julianachavespalm" class="social-media__link"><i class="fa-brands fa-linkedin" title="Linkedin" aria-label="Linkedin"></i></a>
@@ -50,8 +58,6 @@
         <li class="social-media__item"><a href="https://www.github.com/julianachavespalm" class="social-media__link">
             <i class="fa-brands fa-github-alt" title="Github" aria-label="Github"></i></a></li>
     </ul>
-    </p>
-
 </footer>
 <script type="module" src="src/main/js/main.js"></script>
 <script src="https://kit.fontawesome.com/e0954b0c75.js" crossorigin="anonymous"></script>
