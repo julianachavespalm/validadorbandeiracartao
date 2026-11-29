@@ -1,37 +1,49 @@
 import { CartaoBandeiras } from './cartaoBandeiras.js';
 import Validador from './Validador.js';
+import LuhnService from './LuhnService.js';
+import HeartbeatService from './HeartbeatService.js';
 
-/**
- * GerenciadorEstado
- * Responsabilidade: conectar a UI à lógica de validação e orquestrar ações do usuário.
- * - Registra os listeners dos botões (validar / limpar)
- * - Recupera o número do cartão (via a instância `ui` ou fallback para DOM)
- * - Detecta a bandeira e delega exibição do resultado à UI
- *
- * Observação: a classe é defensiva — se a instância `ui` não fornecer métodos esperados,
- * ela faz fallback para elementos do DOM para evitar erros em tempo de execução.
- */
 export default class GerenciadorEstado {
-    /**
-     * Cria o gerenciador e registra listeners dos botões.
-     * @param {{obterNumeroCartao?: Function, limparInput?: Function, mostrarResultado?: Function}|null} ui - Instância opcional que abstrai a UI
-     */
+
     constructor(ui) {
         this.ui = ui;
+        this.conectadoAoBackend = false;
+
         const validarBtn = document.getElementById('validarBtn');
         const limparBtn = document.getElementById('limparBtn');
 
         if (validarBtn) validarBtn.addEventListener('click', this.validarCartao.bind(this));
         if (limparBtn) limparBtn.addEventListener('click', this.limpar.bind(this));
+
+        this._iniciarVerificacaoDualMode();
     }
 
-    /**
-     * Handler para validar o cartão quando o usuário clica em validar.
-     * Obtém o número (via `ui.obterNumeroCartao()` quando disponível), valida conteúdo
-     * mínimo e detecta a bandeira para exibir o resultado.
-     * @param {Event} event - Evento de clique (não usado, presente para compatibilidade)
-     */
-    validarCartao(event) {
+    async _iniciarVerificacaoDualMode() {
+        const status = await HeartbeatService.verificarConexao();
+        this.conectadoAoBackend = status.conectado;
+        this._atualizarSeloDualMode(status);
+    }
+
+    _atualizarSeloDualMode(status) {
+        const seloEl = document.getElementById('seloDualMode');
+        if (!seloEl) return;
+
+        if (status.conectado) {
+            seloEl.className = 'selo-dualmode selo-dualmode--conectado';
+            seloEl.innerHTML = `
+                <div class="selo-dualmode__status">[●] Conectado: Backend Especialista Java 21 / Spring Boot 3 (Docker)</div>
+                <div class="selo-dualmode__detalhe">Endpoint: http://localhost:8080/api/v1/cards/tokenize | Latência: ${status.latenciaMs}ms | Status: UP</div>
+            `;
+        } else {
+            seloEl.className = 'selo-dualmode selo-dualmode--estatico';
+            seloEl.innerHTML = `
+                <div class="selo-dualmode__status">[○] Modo: Demonstração no Navegador (Motor Local JS)</div>
+                <div class="selo-dualmode__detalhe">Para conectar ao Backend Especialista Java 21, execute no terminal: <code>docker compose up -d</code></div>
+            `;
+        }
+    }
+
+    async validarCartao(event) {
         let numero;
         if (this.ui && typeof this.ui.obterNumeroCartao === 'function') {
             numero = this.ui.obterNumeroCartao();
@@ -40,28 +52,83 @@ export default class GerenciadorEstado {
             numero = el ? el.value : '';
         }
 
-        if (!numero || numero.trim().length === 0) {
-            if (this.ui && typeof this.ui.mostrarResultado === 'function') {
-                this.ui.mostrarResultado('Insira um número de cartão válido.');
-            } else {
-                const resultadoEl = document.getElementById('resultado');
-                if (resultadoEl) resultadoEl.textContent = 'Insira um número de cartão válido.';
-            }
+        const limpo = String(numero).replace(/\D/g, '');
+
+        if (!limpo || limpo.length === 0) {
+            this._exibirResultado('Insira um número de cartão válido.');
             return;
         }
-        const bandeira = this._detectarBandeira(numero);
+
+        const validacao = Validador.validar(limpo);
+        const bandeira = validacao.bandeira || 'Bandeira desconhecida';
+
+        // O elemento #resultado recebe estritamente a bandeira para manter conformidade com os testes automatizados
+        this._exibirResultado(bandeira);
+
+        // Atualização dos painéis detalhados de engenharia
+        this._atualizarPainelTelemetria(limpo, validacao);
+    }
+
+    _exibirResultado(texto) {
         if (this.ui && typeof this.ui.mostrarResultado === 'function') {
-            this.ui.mostrarResultado(bandeira);
+            this.ui.mostrarResultado(texto);
         } else {
             const resultadoEl = document.getElementById('resultado');
-            if (resultadoEl) resultadoEl.textContent = bandeira;
+            if (resultadoEl) resultadoEl.textContent = texto;
         }
     }
 
-    /**
-     * Limpa o input e o resultado exibido.
-     * Usa métodos da `ui` quando disponíveis, senão faz fallback para DOM.
-     */
+    async _atualizarPainelTelemetria(pan, validacao) {
+        const painelLuhn = document.getElementById('telemetriaLuhn');
+        const painelToken = document.getElementById('telemetriaToken');
+        if (!painelLuhn && !painelToken) return;
+
+        const luhn = LuhnService.calcular(pan);
+        if (painelLuhn) {
+            painelLuhn.innerHTML = `
+                <div class="telemetria__item"><strong>Algoritmo de Luhn:</strong> ${luhn.valido ? 'VÁLIDO' : 'INVÁLIDO'}</div>
+                <div class="telemetria__item"><strong>Soma Acumulada (Mod 10):</strong> ${luhn.soma} (Resto: ${luhn.soma % 10})</div>
+                <div class="telemetria__item"><strong>Comprimento:</strong> ${pan.length} dígitos</div>
+            `;
+        }
+
+        if (painelToken) {
+            let tokenGerado = 'Simulação local: ' + crypto.randomUUID();
+            let origem = 'Motor Local Navegador';
+
+            if (this.conectadoAoBackend && validacao.valido && luhn.valido) {
+                try {
+                    const resp = await fetch('http://localhost:8080/api/v1/cards/tokenize', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            holderName: 'JULIANA C PALM',
+                            cardNumber: pan,
+                            expirationMonth: 12,
+                            expirationYear: 2029,
+                            cvv: '123'
+                        })
+                    });
+                    if (resp.ok) {
+                        const dados = await resp.json();
+                        tokenGerado = dados.cardToken;
+                        origem = 'Backend Especialista Java 21 (Docker / Redis)';
+                    }
+                } catch (ignored) {}
+            }
+
+            const masked = pan.length >= 10
+                ? pan.substring(0, 6) + ' ' + '*'.repeat(pan.length - 10) + ' ' + pan.substring(pan.length - 4)
+                : '****';
+
+            painelToken.innerHTML = `
+                <div class="telemetria__item"><strong>Card Token (PCI-DSS):</strong> <code>${tokenGerado}</code></div>
+                <div class="telemetria__item"><strong>PAN Mascarado:</strong> <code>${masked}</code></div>
+                <div class="telemetria__item"><strong>Origem do Processamento:</strong> ${origem}</div>
+            `;
+        }
+    }
+
     limpar() {
         if (this.ui && typeof this.ui.limparInput === 'function') {
             this.ui.limparInput();
@@ -70,46 +137,11 @@ export default class GerenciadorEstado {
             if (el) el.value = '';
         }
 
-        if (this.ui && typeof this.ui.mostrarResultado === 'function') {
-            this.ui.mostrarResultado('');
-        } else {
-            const resultadoEl = document.getElementById('resultado');
-            if (resultadoEl) resultadoEl.textContent = '';
-        }
-    }
+        this._exibirResultado('');
 
-    /**
-     * Detecta a bandeira com base no prefixo e retorna uma string amigável.
-     * Delegamos ao Validador.identificarBandeira para garantir consistência com o dicionário.
-     * @param {string} numero - Valor possivelmente formatado (aceita espaços)
-     * @returns {string} Bandeira detectada ou 'Desconhecida'
-     */
-    _detectarBandeira(numero) {
-        const n = numero.replace(/\D/g, '');
-        if (!n) return '';
-
-
-        console.debug(`_detectarBandeira: número limpo='${n}', length=${n.length}`);
-
-        const bandeira = Validador.identificarBandeira(n);
-        console.debug(`Validador.identificarBandeira -> ${String(bandeira)}`);
-        if (bandeira) return bandeira;
-
-        for (const [nome, config] of Object.entries(CartaoBandeiras)) {
-            try {
-                const regexOk = !!(config.regex && config.regex.test(n));
-                const lengthOk = Array.isArray(config.lengths) && config.lengths.includes(n.length);
-                console.debug(`Teste bandeira='${nome}': regexOk=${regexOk}, lengthOk=${lengthOk}, regex=${config.regex}`);
-                if (regexOk) {
-                    console.debug(`_detectarBandeira (fallback-regex): número ${n} casou com regex da bandeira ${nome}`);
-                    return nome;
-                }
-            } catch (err) {
-                console.warn(`Erro ao testar bandeira (fallback) ${nome}:`, err);
-            }
-        }
-
-        console.debug(`_detectarBandeira: número ${n} não correspondeu a nenhuma bandeira conhecida`);
-        return 'Bandeira desconhecida';
+        const painelLuhn = document.getElementById('telemetriaLuhn');
+        const painelToken = document.getElementById('telemetriaToken');
+        if (painelLuhn) painelLuhn.innerHTML = '';
+        if (painelToken) painelToken.innerHTML = '';
     }
 }
